@@ -414,6 +414,9 @@ async def api_messages_to_chat(service, api_messages, upload_by_url=False):
                         file_id = file_meta["file_id"]
                         file_size = file_meta["size_bytes"]
                         file_name = file_meta["file_name"]
+                        supplied_name = image_url.get("name") if isinstance(image_url, dict) else None
+                        if isinstance(supplied_name, str) and 0 < len(supplied_name) <= 255:
+                            file_name = supplied_name.replace("/", "_").replace("\\", "_")
                         mime_type = file_meta["mime_type"]
                         use_case = file_meta["use_case"]
                         if mime_type.startswith("image/"):
@@ -444,6 +447,8 @@ async def api_messages_to_chat(service, api_messages, upload_by_url=False):
                                 "name": file_name,
                                 "mime_type": mime_type,
                             })
+                    else:
+                        raise HTTPException(status_code=502, detail="文件上传失败，请重试")
             metadata = {
                 "attachments": attachments
             }

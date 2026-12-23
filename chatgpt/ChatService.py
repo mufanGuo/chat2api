@@ -3,6 +3,8 @@ import hashlib
 import json
 import random
 import uuid
+import urllib.error
+import urllib.request
 
 from fastapi import HTTPException
 from starlette.concurrency import run_in_threadpool
@@ -59,7 +61,6 @@ class ChatService:
         self.proxy_url = self.fp.pop("proxy_url", None)
         self.impersonate = self.fp.pop("impersonate", "safari15_3")
         self.user_agent = self.fp.get("user-agent", "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/130.0.0.0 Safari/537.36 Edg/130.0.0.0")
-        logger.info(f"Request token: {self.req_token}")
         logger.info(f"Request proxy: {self.proxy_url}")
         logger.info(f"Request UA: {self.user_agent}")
         logger.info(f"Request impersonate: {self.impersonate}")
@@ -234,7 +235,7 @@ class ChatService:
                             url=self.ark0se_token_url, json={"blob": ark0se_dx, "method": ark0se_method}, timeout=15
                         )
                         r2esp = r2.json()
-                        logger.info(f"ark0se_token: {r2esp}")
+                        logger.info("Ark0se response received")
                         if r2esp.get('solved', True):
                             self.ark0se_token = r2esp.get('token')
                         else:
@@ -452,7 +453,7 @@ class ChatService:
                 res = r.json()
                 file_id = res.get('file_id')
                 upload_url = res.get('upload_url')
-                logger.info(f"file_id: {file_id}, upload_url: {upload_url}")
+                logger.info(f"Upload URL acquired for file {file_id}")
                 return file_id, upload_url
             else:
                 raise HTTPException(status_code=r.status_code, detail=r.text)
@@ -461,26 +462,31 @@ class ChatService:
             return "", ""
 
     async def upload(self, upload_url, file_content, mime_type):
-        headers = self.base_headers.copy()
-        headers.update(
-            {
-                'accept': 'application/json, text/plain, */*',
-                'content-type': mime_type,
-                'x-ms-blob-type': 'BlockBlob',
-                'x-ms-version': '2020-04-08',
-            }
-        )
-        headers.pop('authorization', None)
-        headers.pop('oai-device-id', None)
-        headers.pop('oai-language', None)
+        # Blob upload URLs are signed for the storage host, so do not send
+        # ChatGPT origin, account, or browser fingerprint headers to it.
+        headers = {
+            'content-type': mime_type,
+            'x-ms-blob-type': 'BlockBlob',
+            'x-ms-version': '2020-04-08',
+        }
+        def put_blob():
+            proxy = self.proxy_url.replace("{}", hashlib.md5(self.req_token.encode()).hexdigest()) if self.proxy_url else None
+            opener = urllib.request.build_opener(urllib.request.ProxyHandler({"https": proxy, "http": proxy} if proxy else {}))
+            request = urllib.request.Request(upload_url, data=file_content, headers=headers, method="PUT")
+            with opener.open(request, timeout=60) as response:
+                return response.status
+
         try:
-            r = await self.s.put(upload_url, headers=headers, data=file_content, timeout=60)
-            if r.status_code == 201:
+            status = await run_in_threadpool(put_blob)
+            if status == 201:
                 return True
             else:
-                raise HTTPException(status_code=r.status_code, detail=r.text)
+                raise HTTPException(status_code=status, detail="Blob upload failed")
+        except urllib.error.HTTPError as e:
+            logger.error(f"Failed to upload file: storage returned {e.code}")
+            return False
         except Exception as e:
-            logger.error(f"Failed to upload file: {e}")
+            logger.error(f"Failed to upload file: {type(e).__name__}")
             return False
 
     async def upload_file(self, file_content, mime_type):

@@ -2,10 +2,10 @@ import json
 from urllib.parse import quote
 
 from fastapi import Request
-from fastapi.responses import HTMLResponse
+from fastapi.responses import HTMLResponse, RedirectResponse
 
 from app import app, templates
-from gateway.login import login_html
+from gateway.login import login_html, set_login_cookie, valid_login_token
 from utils.kv_utils import set_value_for_key_list
 
 with open("templates/chatgpt_context_1.json", "r", encoding="utf-8") as f:
@@ -17,11 +17,20 @@ with open("templates/chatgpt_context_2.json", "r", encoding="utf-8") as f:
 
 @app.get("/", response_class=HTMLResponse)
 async def chatgpt_html(request: Request):
-    token = request.query_params.get("token")
-    if not token:
-        token = request.cookies.get("token")
+    query_token = request.query_params.get("token")
+    token = query_token if query_token is not None else request.cookies.get("token")
     if not token:
         return await login_html(request)
+
+    if not valid_login_token(token):
+        response = await login_html(request, "当前凭证格式不完整，请重新输入完整的 AccessToken 或 RefreshToken")
+        response.delete_cookie("token", path="/")
+        return response
+
+    if query_token is not None:
+        response = RedirectResponse(url="/", status_code=303)
+        set_login_cookie(response, request, token)
+        return response
 
     if len(token) != 45 and not token.startswith("eyJhbGciOi"):
         token = quote(token)
@@ -55,6 +64,5 @@ async def chatgpt_html(request: Request):
         "react_chatgpt_context_2": escaped_context_2,
         "clear_localstorage_script": clear_localstorage_script
     })
-    response.set_cookie("token", value=token, expires="Thu, 01 Jan 2099 00:00:00 GMT")
     return response
 

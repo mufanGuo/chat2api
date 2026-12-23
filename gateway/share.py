@@ -232,7 +232,7 @@ async def refresh(request: Request):
             if exp > int(time.time()) + 60 * 60 * 24 * 5:
                 need_refresh = False
         except Exception as e:
-            logger.error(f"access_token: {e}")
+            logger.error(f"AccessToken decode failed: {type(e).__name__}")
 
     if refresh_token and need_refresh:
         chatgpt_refresh_info = await chatgpt_refresh(refresh_token)

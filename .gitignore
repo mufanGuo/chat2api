@@ -6,3 +6,7 @@
 /data/
 /.venv/
 /.vscode/
+/frontend/node_modules/
+/ui_dist/
+/ui_data/
+/chat2api.local.plist

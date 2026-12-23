@@ -203,12 +203,14 @@ async def chatgpt_reverse_proxy(request: Request, path: str):
             path = path.replace("sandbox/", "")
 
         token = headers.get("authorization", "").replace("Bearer ", "").strip()
+        cookie_token = request.cookies.get("token", "")
+        if not token and path.startswith("backend-api/estuary/content"):
+            token = cookie_token
         if token:
             req_token = await get_real_req_token(token)
             access_token = await verify_token(req_token)
             headers.update({"authorization": f"Bearer {access_token}"})
 
-        cookie_token = request.cookies.get("token", "")
         req_token = await get_real_req_token(cookie_token)
         fp = get_fp(req_token).copy()
 
@@ -269,7 +271,6 @@ async def chatgpt_reverse_proxy(request: Request, path: str):
                                 .replace("cdn.oaistatic.com", origin_host)
                                 .replace("https", petrol)}, background=background)
             elif 'stream' in r.headers.get("content-type", ""):
-                logger.info(f"Request token: {req_token}")
                 logger.info(f"Request proxy: {proxy_url}")
                 logger.info(f"Request UA: {user_agent}")
                 logger.info(f"Request impersonate: {impersonate}")
@@ -325,7 +326,10 @@ async def chatgpt_reverse_proxy(request: Request, path: str):
                 return response
         except Exception as e:
             await client.close()
+            logger.error(f"Upstream proxy request failed: {type(e).__name__}, code={getattr(e, 'code', None)}")
+            raise HTTPException(status_code=502, detail="Upstream request failed")
     except HTTPException as e:
         raise e
     except Exception as e:
-        raise HTTPException(status_code=500, detail=str(e))
+        logger.error(f"Proxy setup failed: {type(e).__name__}")
+        raise HTTPException(status_code=500, detail="Proxy setup failed")
